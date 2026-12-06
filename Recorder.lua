@@ -150,6 +150,7 @@ local function newRun(instance, dungeons)
 		level = UnitLevel("player"),
 		kills = {}, drops = {}, rolls = {}, deathTimes = {}, xpLog = {}, moneyLog = {}, levels = {}, rep = {},
 		deaths = 0, xp = 0, money = 0,
+		names = 2,
 	}
 	mine.nextID = mine.nextID + 1
 	table.insert(mine.list, r)
@@ -423,6 +424,26 @@ local function noteRoll(id, who, kind, n, now)
 	end
 end
 
+-- some lines name you by your full name: that's you unless someone in the group shares your first name
+local function asMe(who, me)
+	local mine = UnitName("player")
+	if me or who == _G.YOU then
+		return mine
+	end
+	if type(who) ~= "string" or type(mine) ~= "string" or who:match("^(%S+)%s") ~= mine then
+		return who
+	end
+	local prefix = IsInRaid() and "raid" or "party"
+	for i = 1, GetNumGroupMembers() do
+		local unit = prefix .. i
+		local name = plain((UnitName(unit)))
+		if not UnitIsUnit(unit, "player") and type(name) == "string" and (name:match("^%S+") == mine) then
+			return who
+		end
+	end
+	return mine
+end
+
 -- a roll line's parts sorted by what they look like, so word order doesn't matter
 local function onRollChat(text, now)
 	for _, spec in ipairs(patterns().rolls) do
@@ -438,9 +459,7 @@ local function onRollChat(text, now)
 					who = who or v
 				end
 			end
-			if spec.me or who == _G.YOU then
-				who = UnitName("player")
-			end
+			who = who and asMe(who, spec.me) or (spec.me and UnitName("player")) or nil
 			if id and who then
 				noteRoll(id, who, spec.kind, n, now)
 			end
@@ -461,7 +480,7 @@ local function onLootChat(text)
 	for _, spec in ipairs(patterns().loot) do
 		local a, b = text:match(spec[1])
 		if a then
-			local who, link = a, b
+			local who, link = asMe(a), b
 			if spec[2] then
 				who, link = UnitName("player"), a
 			end

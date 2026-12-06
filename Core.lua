@@ -15,6 +15,14 @@ local DEFAULTS = {
 	stripGold = true,
 	stripLevel = true,
 	dropQuality = 2,
+	dropGroup = true,
+	dropSort = "time",
+	dropSortDesc = false,
+	dropColBoss = true,
+	dropColWho = true,
+	dropColRoll = true,
+	dropColValue = true,
+	dropColTime = true,
 	banner = true,
 	bannerScale = 2.5,
 	bannerY = 15, -- percent of the screen down from the top
@@ -108,7 +116,7 @@ events:SetScript("OnEvent", function(self, _, name)
 	self:UnregisterEvent("ADDON_LOADED")
 	local db = type(WorthPreparingRunsDB) == "table" and WorthPreparingRunsDB or {}
 	WorthPreparingRunsDB = db
-	db.extras, db.mobSort, db.mobSortDesc = nil, nil, nil
+	db.extras, db.mobSort, db.mobSortDesc, db.dropOrder = nil, nil, nil, nil
 	-- the rarity filter starts at uncommon now: nothing lower is recorded
 	if type(db.dropQuality) == "number" and db.dropQuality < 2 then
 		db.dropQuality = nil

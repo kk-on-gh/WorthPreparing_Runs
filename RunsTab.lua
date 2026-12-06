@@ -6,7 +6,7 @@ if not (API and API.RegisterTab) then
 end
 local UI, Skin = API.UI, API.UI.Skin
 
-local LIST_W, ROW_H = 210, 36
+local LIST_W, ROW_H = 210, 50
 local HEADER_H = 56
 local TOP = HEADER_H + 6
 local SIDE_W = 300
@@ -62,6 +62,15 @@ local function charName(guid)
 		return name
 	end
 	return L.ShortName(name, L.NameClashes(names))
+end
+
+-- "on Kerulia at level 25 to 26"
+local function whoLine(run, view)
+	local owner = L.Owner[run]
+	local who = owner and charName(owner) or view.me
+	local level = view.levelFrom and (view.levelTo and view.levelTo ~= view.levelFrom
+		and (" at level " .. view.levelFrom .. " to " .. view.levelTo) or (" at level " .. view.levelFrom)) or ""
+	return who and ("on " .. who .. level) or (level ~= "" and level:sub(2)) or ""
 end
 local selected, view, meterKey = nil, nil, "damage"
 
@@ -420,7 +429,21 @@ local QUALITIES = {
 	{ value = 4, text = "Epic and better" },
 }
 
-local fillDrops, fillLootStats, fillWanted
+-- the Drops table: Item stretches, the rest keep their width (winner and boss give way first on a narrow window).
+-- Boss only shows when the list isn't grouped by boss. `desc`: the first click sorts high to low.
+local DROP_COLUMNS = {
+	{ key = "item", text = "Item", desc = true },
+	{ key = "boss", text = "Boss", width = 110, min = 56, opt = "dropColBoss" },
+	{ key = "who", text = "Winner", width = 110, min = 56, opt = "dropColWho" },
+	{ key = "roll", text = "Roll", width = 62, opt = "dropColRoll", desc = true },
+	{ key = "value", text = "Value", width = 84, right = true, opt = "dropColValue", desc = true },
+	{ key = "time", text = "Time", width = 42, right = true, opt = "dropColTime" },
+}
+local COL_GAP, ITEM_MIN, ICON_W = 8, 60, 24
+-- still too narrow at their smallest: these go first
+local DROP_LAST = { "time", "boss", "roll", "value", "who" }
+
+local fillDrops, fillLootStats, fillWanted, rollsOn
 local refillQueued
 local function queueRefill()
 	if refillQueued then
@@ -459,6 +482,76 @@ local function paintDrop(row)
 	end
 end
 
+local function columnShown(col)
+	if col.key == "item" then
+		return true
+	end
+	if col.key == "boss" and L.db.dropGroup then
+		return false
+	end
+	return L.db[col.opt] ~= false
+end
+
+-- widths for a row this wide: { {col, width, right} } right to left, and the room left for the item
+local function columnLayout(width)
+	local cols, fixed = {}, 0
+	for _, col in ipairs(DROP_COLUMNS) do
+		if col.width and columnShown(col) then
+			cols[#cols + 1] = { col = col, width = col.width }
+			fixed = fixed + col.width + COL_GAP
+		end
+	end
+	local short = ITEM_MIN - (width - ICON_W - fixed - 4)
+	for _, key in ipairs({ "who", "boss" }) do
+		for _, c in ipairs(cols) do
+			if short > 0 and c.col.key == key then
+				local give = math.min(short, c.width - c.col.min)
+				c.width, fixed, short = c.width - give, fixed - give, short - give
+			end
+		end
+	end
+	for _, key in ipairs(DROP_LAST) do
+		for i = #cols, 1, -1 do
+			if short > 0 and cols[i].col.key == key then
+				short = short - cols[i].width - COL_GAP
+				table.remove(cols, i)
+			end
+		end
+	end
+	-- a dropped column can leave room to widen the names again
+	for _, c in ipairs(cols) do
+		if short < 0 and c.width < c.col.width then
+			local take = math.min(-short, c.col.width - c.width)
+			c.width, short = c.width + take, short + take
+		end
+	end
+	local x = 4
+	for i = #cols, 1, -1 do
+		cols[i].right = x
+		x = x + cols[i].width + COL_GAP
+	end
+	return cols, x
+end
+
+local function compactMoney(copper)
+	if not copper or copper <= 0 then
+		return ""
+	end
+	if copper >= 1000000 then
+		copper = math.floor(copper / 10000) * 10000
+	elseif copper >= 10000 then
+		copper = math.floor(copper / 100) * 100
+	end
+	return L.FormatMoney(copper)
+end
+
+local function rollText(e)
+	if not e.r then
+		return nil
+	end
+	return e.r:sub(1, 1):upper() .. e.r:sub(2) .. (e.n and (" " .. e.n) or "")
+end
+
 -- the tooltip and shift-click live on the icon and the name only
 local function makeDropRow()
 	local row = CreateFrame("Frame", nil, tab.dropsChild)
@@ -470,15 +563,40 @@ local function makeDropRow()
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(18, 18)
 	row.icon:SetPoint("LEFT", 0, 0)
-	row.who = UI.CreateLabel(row, "", "GameFontHighlightSmall")
-	row.who:SetPoint("RIGHT", -4, 0)
-	row.who:SetWordWrap(false)
-	-- the item name gives way to the winner on a narrow window
 	row.name = UI.CreateLabel(row, "", "GameFontHighlight")
 	row.name:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
-	row.name:SetPoint("RIGHT", row.who, "LEFT", -10, 0)
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
+	row.cells = {}
+	for _, col in ipairs(DROP_COLUMNS) do
+		if col.width then
+			local cell = UI.CreateLabel(row, "", "GameFontHighlightSmall")
+			cell:SetJustifyH(col.right and "RIGHT" or "LEFT")
+			cell:SetWordWrap(false)
+			if col.key ~= "who" then
+				cell:SetTextColor(0.67, 0.67, 0.67)
+			end
+			row.cells[col.key] = cell
+		end
+	end
+	-- the roll shows everyone's rolls on that drop
+	local rollHit = CreateFrame("Frame", nil, row)
+	rollHit:SetHeight(20)
+	rollHit:SetScript("OnEnter", function(self)
+		local e = self:GetParent().drop
+		if not (e and view) then
+			return
+		end
+		row.cells.roll:SetTextColor(1, 1, 1)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		rollsOn(e.id, e.t, view.rolls)(GameTooltip)
+		GameTooltip:Show()
+	end)
+	rollHit:SetScript("OnLeave", function()
+		row.cells.roll:SetTextColor(0.67, 0.67, 0.67)
+		GameTooltip:Hide()
+	end)
+	row.rollHit = rollHit
 	hit:SetScript("OnEnter", function(self)
 		self = self:GetParent()
 		if not self.itemID then
@@ -504,23 +622,40 @@ local function makeDropRow()
 	return row
 end
 
-local function rollText(e)
-	if not e.r then
-		return nil
+-- place the cells for this layout; columns not in it hide
+local function layoutRow(row, cols, itemRight)
+	for _, cell in pairs(row.cells) do
+		cell:Hide()
 	end
-	return e.r:sub(1, 1):upper() .. e.r:sub(2) .. (e.n and (" " .. e.n) or "")
+	row.rollHit:Hide()
+	for _, c in ipairs(cols) do
+		local cell = row.cells[c.col.key]
+		cell:ClearAllPoints()
+		cell:SetPoint("RIGHT", row, "RIGHT", -c.right, 0)
+		cell:SetWidth(c.width)
+		cell:Show()
+		if c.col.key == "roll" then
+			row.rollHit:SetPoint("LEFT", row, "RIGHT", -c.right - c.width, 0)
+			row.rollHit:SetWidth(c.width)
+			row.rollHit:Show()
+		end
+	end
+	row.name:SetPoint("RIGHT", row, "RIGHT", -itemRight, 0)
 end
 
--- winner, roll and time in the row; the tooltip spells it out
-local function setWho(row, e)
+-- one drop's cells; the tooltip spells it out
+local function setWho(row, e, boss)
 	local roll = rollText(e)
 	local when = e.t and L.FormatTime(e.t - view.startedAt)
 	row.whoText = e.w and ("Looted by " .. nm(e.w) .. (roll and (", " .. roll) or "") .. (when and (" at " .. when) or ""))
 		or "Nobody looted it"
-	local grey = {}
-	grey[#grey + 1] = roll
-	grey[#grey + 1] = when
-	row.who:SetText((e.w and nm(e.w) or "|cffaaaaaanot looted|r") .. (#grey > 0 and ("  |cffaaaaaa" .. table.concat(grey, "  ") .. "|r") or ""))
+	row.cells.who:SetText(e.w and nm(e.w) or "|cffaaaaaanot looted|r")
+	row.cells.roll:SetText(roll or "")
+	row.drop = e
+	row.rollHit:EnableMouse(roll ~= nil)
+	row.cells.value:SetText(compactMoney(L.Prices.Value(e.id)))
+	row.cells.time:SetText(when or "")
+	row.cells.boss:SetText(boss or "Other")
 end
 
 -- Loot stats above the drops: per player, then a few facts. Follows the rarity filter.
@@ -540,6 +675,32 @@ local function coloredName(id)
 	local c = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
 	local text = "|Hitem:" .. id .. "|h" .. (name or "an item") .. "|h"
 	return (c and (c.hex .. text .. "|r") or text), quality or -1
+end
+
+-- the crits' hovers end on a line of flavor, picked by the roll so a run always shows the same one
+local CRIT_SUCCESS = {
+	"%s rolled a 100 for %s. Yoink.",
+	"Natural 100. Somewhere, a DM is quietly rewriting the next encounter.",
+	"Natural 100. %s catches %s midair without looking.",
+	"%s rolled a 100 for %s. Not just winning: the most winning there is.",
+}
+local CRIT_FAILURE = {
+	"%s rolled a 1 for %s. Oof.",
+	"Natural 1. Somewhere, a DM is trying very hard not to laugh.",
+	"Natural 1. %s reaches for %s and trips over the corpse.",
+	"%s rolled a 1 for %s. Not just losing: the most losing there is.",
+}
+
+local function withQuip(tipFn, quips, who, id, t)
+	return function(tip)
+		tipFn(tip)
+		local name, _, quality = itemInfo(id)
+		local c = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+		local item = c and (c.hex .. (name or "it") .. "|cff999999") or (name or "it")
+		local quip = quips[(id + math.floor(t or 0)) % #quips + 1]
+		tip:AddLine(" ")
+		tip:AddLine(string.format(quip, nm(who), item), 0.6, 0.6, 0.6, true)
+	end
 end
 
 -- a frame whose text has item links: the link's tooltip on hover, the fact's own hover elsewhere
@@ -603,15 +764,36 @@ local function rivals(e, rolls)
 	return out
 end
 
--- a hover list of everyone's number for a fact, highest first
-local function ranked(title, map, show, me)
+-- a fact, or { head, keep, tail }: keep (coins) never splits across lines, it moves down whole
+local function setFact(line, f)
+	if type(f) ~= "table" then
+		line:SetText(f or "")
+		return
+	end
+	line:SetText(f[1])
+	local before = line:GetNumLines()
+	line:SetText(f[1] .. " " .. f[2])
+	if line:GetNumLines() > before then
+		line:SetText(f[1] .. "\n" .. f[2] .. (f[3] or ""))
+	else
+		line:SetText(f[1] .. " " .. f[2] .. (f[3] or ""))
+	end
+end
+
+-- a hover list of everyone's number for a fact, highest first (lowest with `low`)
+local function ranked(title, map, show, me, low)
 	return function(tip)
 		tip:AddLine(title, 1, 1, 1)
 		local names = {}
 		for name in pairs(map) do
 			names[#names + 1] = name
 		end
-		table.sort(names, function(a, b) return map[a] > map[b] end)
+		table.sort(names, function(a, b)
+			if low then
+				return map[a] < map[b]
+			end
+			return map[a] > map[b]
+		end)
 		for _, name in ipairs(names) do
 			local hl = name == me
 			tip:AddDoubleLine(nm(name) .. (hl and " (you)" or ""), show(map[name], name), 0.85, 0.85, 0.85, hl and 1 or 0.85, hl and 0.82 or 0.85, hl and 0 or 0.85)
@@ -626,7 +808,7 @@ local function rollWord(r)
 end
 
 -- every roll on one drop of an item, winner first
-local function rollsOn(id, t, rolls)
+function rollsOn(id, t, rolls)
 	return function(tip)
 		local list = {}
 		for _, r in ipairs(rolls) do
@@ -741,6 +923,52 @@ local function lootFacts(won, rolls, me)
 			end
 		end }
 	end
+	local bottom
+	for _, r in ipairs(rolls) do
+		if r.n and (not bottom or r.n < bottom.n) then
+			bottom = r
+		end
+	end
+	if bottom then
+		facts[#facts + 1] = "Lowest roll: " .. bottom.n .. ", " .. nm(bottom.who)
+		tips[#facts] = { tip = function(tip)
+			local list = {}
+			for _, r in ipairs(rolls) do
+				if r.n then
+					list[#list + 1] = r
+				end
+			end
+			table.sort(list, function(a, b) return a.n < b.n end)
+			tip:AddLine("Lowest rolls", 1, 1, 1)
+			for i = 1, math.min(5, #list) do
+				local r = list[i]
+				tip:AddDoubleLine(r.n .. "  " .. nm(r.who), coloredName(r.id), 0.85, 0.85, 0.85)
+			end
+		end }
+	end
+	local lostHigh
+	for _, r in ipairs(rolls) do
+		if r.n and not r.won and (not lostHigh or r.n > lostHigh.n) then
+			lostHigh = r
+		end
+	end
+	if lostHigh then
+		facts[#facts + 1] = "Highest roll that lost: " .. lostHigh.n .. ", " .. nm(lostHigh.who)
+		tips[#facts] = { tip = function(tip)
+			local list = {}
+			for _, r in ipairs(rolls) do
+				if r.n and not r.won then
+					list[#list + 1] = r
+				end
+			end
+			table.sort(list, function(a, b) return a.n > b.n end)
+			tip:AddLine("Highest rolls that lost", 1, 1, 1)
+			for i = 1, math.min(5, #list) do
+				local r = list[i]
+				tip:AddDoubleLine(r.n .. "  " .. nm(r.who), coloredName(r.id), 0.85, 0.85, 0.85)
+			end
+		end }
+	end
 	local low
 	for _, e in ipairs(won) do
 		if e.n and e.w and (not low or e.n < low.n) then
@@ -766,15 +994,15 @@ local function lootFacts(won, rolls, me)
 	end
 	for _, e in ipairs(won) do
 		if e.n == 100 and e.w then
-			facts[#facts + 1] = "Perfect win: " .. nm(e.w) .. " rolled 100 for " .. coloredName(e.id)
-			tips[#facts] = { tip = rollsOn(e.id, e.t, rolls) }
+			facts[#facts + 1] = "Critical success: " .. nm(e.w) .. " rolled 100 for " .. coloredName(e.id)
+			tips[#facts] = { tip = withQuip(rollsOn(e.id, e.t, rolls), CRIT_SUCCESS, e.w, e.id, e.t) }
 			break
 		end
 	end
 	for _, r in ipairs(rolls) do
 		if r.n == 1 then
-			facts[#facts + 1] = "Perfect loss: " .. nm(r.who) .. " rolled a 1 on " .. coloredName(r.id)
-			tips[#facts] = { tip = rollsOn(r.id, r.t, rolls) }
+			facts[#facts + 1] = "Critical failure: " .. nm(r.who) .. " rolled a 1 on " .. coloredName(r.id)
+			tips[#facts] = { tip = withQuip(rollsOn(r.id, r.t, rolls), CRIT_FAILURE, r.who, r.id, r.t) }
 			break
 		end
 	end
@@ -812,8 +1040,9 @@ local function lootFacts(won, rolls, me)
 	end
 	if rich then
 		local phrase = L.Prices.Phrase()
-		facts[#facts + 1] = "Biggest haul: " .. nm(rich) .. ", " .. (phrase == "worth" and ("worth " .. L.FormatMoney(haul[rich]))
-			or (L.FormatMoney(haul[rich]) .. " at a vendor"))
+		local money = L.FormatMoney(haul[rich])
+		facts[#facts + 1] = phrase == "worth" and { "Biggest haul: " .. nm(rich) .. ",", "worth " .. money }
+			or { "Biggest haul: " .. nm(rich) .. ",", money, " at a vendor" }
 		tips[#facts] = { tip = ranked("Everyone's haul", haul, function(v) return L.FormatMoney(v) end, me) }
 	end
 	local passes, kind = {}, nil
@@ -845,22 +1074,9 @@ local function lootFacts(won, rolls, me)
 			tips[#facts] = { tip = ranked(spec[4], counts, tostring, me) }
 		end
 	end
-	local lost, who = {}, nil
-	for _, r in ipairs(rolls) do
-		if r.n and not r.won then
-			lost[r.who] = (lost[r.who] or 0) + 1
-			if not who or lost[r.who] > lost[who] then
-				who = r.who
-			end
-		end
-	end
-	if who and lost[who] >= 2 then
-		facts[#facts + 1] = "Unluckiest: " .. nm(who) .. ", lost " .. lost[who] .. " rolls"
-		tips[#facts] = { tip = ranked("Rolls lost", lost, tostring, me) }
-	end
-	-- your luck: your average roll against everyone else's, once you've rolled a few times
+	-- luck is the dice: everyone's average roll, once they've rolled a few times
+	local sum, count, avg = {}, {}, {}
 	local mine, mineN, rest, restN = 0, 0, 0, 0
-	local sum, count = {}, {}
 	for _, r in ipairs(rolls) do
 		if r.n then
 			sum[r.who] = (sum[r.who] or 0) + r.n
@@ -872,16 +1088,32 @@ local function lootFacts(won, rolls, me)
 			end
 		end
 	end
+	local players, low, high = 0, nil, nil
+	for name, total in pairs(sum) do
+		if count[name] >= 3 then
+			avg[name] = total / count[name]
+			players = players + 1
+			if not low or avg[name] < avg[low] then
+				low = name
+			end
+			if not high or avg[name] > avg[high] then
+				high = name
+			end
+		end
+	end
+	local function showAvg(v, name)
+		return string.format("%d  |cffaaaaaa(%d rolls)|r", math.floor(v + 0.5), count[name])
+	end
+	if players >= 2 then
+		facts[#facts + 1] = "Luckiest: " .. nm(high) .. ", averaged " .. math.floor(avg[high] + 0.5)
+		tips[#facts] = { tip = ranked("Average roll", avg, showAvg, me) }
+		facts[#facts + 1] = "Unluckiest: " .. nm(low) .. ", averaged " .. math.floor(avg[low] + 0.5)
+		tips[#facts] = { tip = ranked("Average roll", avg, showAvg, me, true) }
+	end
 	if mineN >= 3 and restN > 0 then
 		facts[#facts + 1] = string.format("Your luck: you averaged %d, everyone else %d",
 			math.floor(mine / mineN + 0.5), math.floor(rest / restN + 0.5))
-		local avg = {}
-		for name, total in pairs(sum) do
-			avg[name] = total / count[name]
-		end
-		tips[#facts] = { tip = ranked("Average roll", avg, function(v, name)
-			return string.format("%d  |cffaaaaaa(%d rolls)|r", math.floor(v + 0.5), count[name])
-		end, me) }
+		tips[#facts] = { tip = ranked("Average roll", avg, showAvg, me) }
 	end
 	return facts, tips
 end
@@ -1107,11 +1339,92 @@ function fillLootStats()
 		facts[1] = "|cffaaaaaaNothing to tell yet.|r"
 	end
 	for i, line in ipairs(tab.statFacts) do
-		line:SetText(facts[i] or "")
+		setFact(line, facts[i])
 		line.hit.fact = tips[i]
 	end
 	fillWanted(won, me, rolls)
 	sizeSide()
+end
+
+-- sorted by the clicked column, ties in the order they fell; looted-by-nobody and unknowns go last
+local function dropSorter(source)
+	local key, desc = L.db.dropSort, L.db.dropSortDesc
+	local q, val = {}, {}
+	return function(a, b)
+		local x, y
+		if key == "item" then
+			q[a] = q[a] or select(3, itemInfo(a.id)) or -1
+			q[b] = q[b] or select(3, itemInfo(b.id)) or -1
+			x, y = q[a], q[b]
+			if x == y then
+				x, y = itemInfo(a.id) or "", itemInfo(b.id) or ""
+				if x ~= y then
+					return x < y
+				end
+			end
+		elseif key == "who" then
+			x, y = a.w and nm(a.w) or nil, b.w and nm(b.w) or nil
+		elseif key == "roll" then
+			x, y = a.n, b.n
+		elseif key == "value" then
+			val[a] = val[a] or L.Prices.Value(a.id) or 0
+			val[b] = val[b] or L.Prices.Value(b.id) or 0
+			x, y = val[a], val[b]
+		elseif key == "boss" then
+			x, y = source[a], source[b]
+		end
+		if x ~= y then
+			if x == nil or y == nil then
+				return y == nil
+			end
+			if desc then
+				return x > y
+			end
+			return x < y
+		end
+		local ta, tb = a.t or 0, b.t or 0
+		if key == "time" and desc then
+			return ta > tb
+		end
+		return ta < tb
+	end
+end
+
+local function paintHeader(cols, itemRight)
+	local head = tab.dropHead
+	for _, col in ipairs(DROP_COLUMNS) do
+		local b = head.cells[col.key]
+		b:Hide()
+	end
+	local item = head.cells.item
+	item:ClearAllPoints()
+	item:SetPoint("TOPLEFT")
+	item:SetPoint("BOTTOMRIGHT", head, "BOTTOMRIGHT", -itemRight + COL_GAP, 0)
+	item:Show()
+	for _, c in ipairs(cols) do
+		local b = head.cells[c.col.key]
+		b:ClearAllPoints()
+		b:SetPoint("TOPRIGHT", head, "TOPRIGHT", -c.right, 0)
+		b:SetSize(c.width, 18)
+		b:Show()
+	end
+	for _, col in ipairs(DROP_COLUMNS) do
+		local b = head.cells[col.key]
+		local on = L.db.dropSort == col.key
+		b.arrow:SetShown(on)
+		if on then
+			if not (Skin.SortArrow and Skin.SortArrow(b.arrow, L.db.dropSortDesc)) then
+				b.arrow:SetTexture(L.db.dropSortDesc and "Interface/Buttons/Arrow-Down-Up" or "Interface/Buttons/Arrow-Up-Up")
+			end
+			b.arrow:ClearAllPoints()
+			local w = math.min(b.label:GetStringWidth(), b:GetWidth())
+			if col.right then
+				b.arrow:SetPoint("RIGHT", b, "RIGHT", -w - 2, -1)
+			else
+				b.arrow:SetPoint("LEFT", b, "LEFT", w + 2, -1)
+			end
+		end
+	end
 end
 
 function fillDrops()
@@ -1119,49 +1432,43 @@ function fillDrops()
 	releaseAll(tab.dropRows)
 	local child, y, any = tab.dropsChild, 4, false
 	local n = 0
+	local width = child:GetWidth() - 12
+	local cols, itemRight = columnLayout(width)
+	paintHeader(cols, itemRight)
 	local function band(row)
 		n = n + 1
 		stripe(row, n % 2 == 0)
 	end
+	local function addRow(e, indent, boss)
+		any = true
+		local row = pooled(tab.dropRows, makeDropRow)
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", indent, -y)
+		row:SetPoint("RIGHT", child, "RIGHT", -6, 0)
+		row.itemID = e.id
+		row.icon:Show()
+		layoutRow(row, cols, itemRight)
+		setWho(row, e, boss)
+		paintDrop(row)
+		band(row)
+		y = y + 22
+	end
+	local function heading(text)
+		any = true
+		local head = pooled(tab.dropHeads, function() return UI.CreateLabel(child, "", "GameFontNormal") end)
+		head:ClearAllPoints()
+		head:SetPoint("TOPLEFT", 6, -y)
+		head:SetText(text)
+		y = y + 22
+		n = 0
+	end
+	local bosses, source, bossName = {}, {}, {}
 	for _, m in ipairs(view and view.marks or {}) do
 		if m.kind == "boss" or m.kind == "rare" then
-			any = true
-			local head = pooled(tab.dropHeads, function() return UI.CreateLabel(child, "", "GameFontNormal") end)
-			head:ClearAllPoints()
-			head:SetPoint("TOPLEFT", 6, -y)
-			head:SetText("|T" .. MARKS[m.kind].icon .. ":14|t " .. m.label .. "   |cffaaaaaa" .. L.FormatTime(m.t)
-				.. (m.kind == "rare" and "   rare" or "") .. "|r")
-			y = y + 22
-			n = 0
-			local loot, shown = type(m.loot) == "table" and m.loot or {}, 0
-			for _, e in ipairs(loot) do
-				if passes(e.id) then
-					shown = shown + 1
-					local row = pooled(tab.dropRows, makeDropRow)
-					row:ClearAllPoints()
-					row:SetPoint("TOPLEFT", 22, -y)
-					row:SetPoint("RIGHT", child, "RIGHT", -6, 0)
-					row.itemID = e.id
-					row.icon:Show()
-					setWho(row, e)
-					paintDrop(row)
-					band(row)
-					y = y + 22
-				end
+			bosses[#bosses + 1] = m
+			for _, e in ipairs(type(m.loot) == "table" and m.loot or {}) do
+				source[e], bossName[e] = #bosses, m.label
 			end
-			if shown == 0 then
-				local row = pooled(tab.dropRows, makeDropRow)
-				row:ClearAllPoints()
-				row:SetPoint("TOPLEFT", 22, -y)
-				row:SetPoint("RIGHT", child, "RIGHT", -6, 0)
-				row.itemID = nil
-				row.icon:Hide()
-				row.name:SetText(#loot == 0 and "|cffaaaaaaNo drops recorded|r" or "|cffaaaaaaNothing at this rarity|r")
-				row.who:SetText("")
-				stripe(row, false)
-				y = y + 22
-			end
-			y = y + 8
 		end
 	end
 	local others = {}
@@ -1170,31 +1477,67 @@ function fillDrops()
 			others[#others + 1] = e
 		end
 	end
-	if #others > 0 then
-		any = true
-		local head = pooled(tab.dropHeads, function() return UI.CreateLabel(child, "", "GameFontNormal") end)
-		head:ClearAllPoints()
-		head:SetPoint("TOPLEFT", 6, -y)
-		head:SetText("Other drops")
-		y = y + 22
-		n = 0
+	local sorter = dropSorter(source)
+
+	if not L.db.dropGroup then
+		local all = {}
+		for _, m in ipairs(bosses) do
+			for _, e in ipairs(type(m.loot) == "table" and m.loot or {}) do
+				if passes(e.id) then
+					all[#all + 1] = e
+				end
+			end
+		end
 		for _, e in ipairs(others) do
-			local row = pooled(tab.dropRows, makeDropRow)
-			row:ClearAllPoints()
-			row:SetPoint("TOPLEFT", 22, -y)
-			row:SetPoint("RIGHT", child, "RIGHT", -6, 0)
-			row.itemID = e.id
-			row.icon:Show()
-			setWho(row, e)
-			paintDrop(row)
-			band(row)
-			y = y + 22
+			all[#all + 1] = e
+		end
+		table.sort(all, sorter)
+		for _, e in ipairs(all) do
+			addRow(e, 6, bossName[e])
+		end
+	else
+		for _, m in ipairs(bosses) do
+			heading("|T" .. MARKS[m.kind].icon .. ":14|t " .. m.label .. "   |cffaaaaaa" .. L.FormatTime(m.t)
+				.. (m.kind == "rare" and "   rare" or "") .. "|r")
+			local loot, list = type(m.loot) == "table" and m.loot or {}, {}
+			for _, e in ipairs(loot) do
+				if passes(e.id) then
+					list[#list + 1] = e
+				end
+			end
+			table.sort(list, sorter)
+			for _, e in ipairs(list) do
+				addRow(e, 22, m.label)
+			end
+			if #list == 0 then
+				local row = pooled(tab.dropRows, makeDropRow)
+				row:ClearAllPoints()
+				row:SetPoint("TOPLEFT", 22, -y)
+				row:SetPoint("RIGHT", child, "RIGHT", -6, 0)
+				row.itemID = nil
+				row.drop = nil
+				row.icon:Hide()
+				layoutRow(row, {}, 4)
+				row.name:SetText(#loot == 0 and "|cffaaaaaaNo drops recorded|r" or "|cffaaaaaaNothing at this rarity|r")
+				stripe(row, false)
+				y = y + 22
+			end
+			y = y + 8
+		end
+		if #others > 0 then
+			heading("Other drops")
+			table.sort(others, sorter)
+			for _, e in ipairs(others) do
+				addRow(e, 22)
+			end
 		end
 	end
 	child:SetHeight(math.max(1, y))
 	tab.dropsEmpty:SetShown(not any)
 	fillLootStats()
 end
+
+local refreshList, setArt, fitWho
 
 local function setMode(mode)
 	L.db.view = mode
@@ -1207,13 +1550,13 @@ local function setMode(mode)
 	end
 	tab.timelineButton:SetEnabled(drops)
 	tab.dropsButton:SetEnabled(not drops)
+	fitWho()
 	if not drops then
 		drawGraph()
 	end
 end
 
 -- Run list
-local refreshList, setArt, fitWho
 
 StaticPopupDialogs.WPRUNS_DELETE = {
 	text = "Delete this run of %s? This can't be undone.",
@@ -1280,7 +1623,8 @@ end
 
 -- the "on Kerulia at level 25" line gets what's left between the dungeon name and the controls on the right
 function fitWho()
-	local room = tab.header:GetWidth() - 330 - tab.title:GetStringWidth() - 20
+	local controls = L.db.view == "drops" and 434 or 330
+	local room = tab.header:GetWidth() - controls - tab.title:GetStringWidth() - 20
 	tab.titleWho:SetWidth(math.max(1, room))
 end
 
@@ -1311,12 +1655,8 @@ local function selectRun(run)
 	if view then
 		local when = date("%b %d, %H:%M", view.startedAt)
 		local state = view.live and "In progress" or view.done and "Completed" or "Not finished"
-		local owner = L.Owner[selected]
-		local who = owner and charName(owner) or view.me
-		local level = view.levelFrom and (view.levelTo and view.levelTo ~= view.levelFrom
-			and (" at level " .. view.levelFrom .. " to " .. view.levelTo) or (" at level " .. view.levelFrom)) or ""
 		tab.title:SetText(view.dungeon)
-		tab.titleWho:SetText(who and ("on " .. who .. level) or "")
+		tab.titleWho:SetText(whoLine(selected, view))
 		fitWho()
 		tab.sub:SetText(when .. "   " .. L.FormatTime(view.duration) .. "   " .. state)
 	else
@@ -1377,6 +1717,11 @@ function refreshList()
 			row.name:SetJustifyH("LEFT")
 			row.info = UI.CreateLabel(row, "", "GameFontDisableSmall")
 			row.info:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
+			row.who = UI.CreateLabel(row, "", "GameFontDisableSmall")
+			row.who:SetPoint("TOPLEFT", row.info, "BOTTOMLEFT", 0, -2)
+			row.who:SetPoint("RIGHT", -4, 0)
+			row.who:SetJustifyH("LEFT")
+			row.who:SetWordWrap(false)
 			row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 			row:SetScript("OnClick", function(self, button)
 				if button == "RightButton" then
@@ -1400,9 +1745,8 @@ function refreshList()
 		local v = L.ViewFor(run)
 		row.run = run
 		row.name:SetText(v.dungeon)
-		local owner = L.db.charFilter == "all" and L.Owner[run] and charName(L.Owner[run])
-		row.info:SetText(date("%b %d", v.startedAt) .. "   " .. L.FormatTime(v.duration) .. (v.live and "   now" or "")
-			.. (owner and ("   " .. owner) or ""))
+		row.info:SetText(date("%b %d", v.startedAt) .. "   " .. L.FormatTime(v.duration) .. (v.live and "   now" or ""))
+		row.who:SetText(whoLine(run, v))
 		stripe(row, i % 2 == 0)
 		row:Show()
 	end
@@ -1419,6 +1763,58 @@ function refreshList()
 		end
 	end
 	selectRun(keep or runs[1])
+end
+
+-- Drops' View menu: group by boss, and which columns show. Always reads "View".
+local function viewMenu(parent)
+	local ok, menu = pcall(CreateFrame, "DropdownButton", nil, parent, "WowStyle1DropdownTemplate")
+	local function label()
+		menu:SetText("View")
+		if menu.SetDefaultText then
+			menu:SetDefaultText("View")
+		end
+	end
+	local function changed()
+		fillDrops()
+		label()
+		C_Timer.After(0, label)
+	end
+	if ok and menu and menu.SetupMenu then
+		if menu.SetSelectionText then
+			menu:SetSelectionText(function() return "View" end)
+		end
+		menu:SetupMenu(function(_, root)
+			root:CreateCheckbox("Group by boss", function() return L.db.dropGroup end, function()
+				L.db.dropGroup = not L.db.dropGroup
+				changed()
+			end)
+			root:CreateDivider()
+			root:CreateTitle("Columns")
+			for _, col in ipairs(DROP_COLUMNS) do
+				if col.opt then
+					local box = root:CreateCheckbox(col.text, function() return L.db[col.opt] ~= false end, function()
+						L.db[col.opt] = L.db[col.opt] == false
+						changed()
+					end)
+					if col.key == "boss" and L.db.dropGroup and box.SetEnabled then
+						box:SetEnabled(false)
+					end
+				end
+			end
+		end)
+		menu:HookScript("OnShow", function() C_Timer.After(0, label) end)
+	else
+		menu = UI.CreateButton(parent, "View", 90, 22, function()
+			L.db.dropGroup = not L.db.dropGroup
+			changed()
+		end)
+	end
+	menu:SetSize(90, 22)
+	label()
+	if Skin.Dropdown and menu.SetupMenu then
+		Skin.Dropdown(menu)
+	end
+	return menu
 end
 
 local function scrollBox(parent)
@@ -1693,9 +2089,48 @@ local function build(outer)
 	split:SetPoint("BOTTOMRIGHT", lootStats, "BOTTOMLEFT", -10, 0)
 	local dropsScroll, dropsChild = scrollBox(dropsBox)
 	dropsScroll:ClearAllPoints()
-	dropsScroll:SetPoint("TOPLEFT", 4, -4)
+	dropsScroll:SetPoint("TOPLEFT", 4, -26)
 	dropsScroll:SetPoint("BOTTOMRIGHT", lootStats, "BOTTOMLEFT", -36, -4)
 	tab.dropsChild = dropsChild
+	dropsChild:HookScript("OnSizeChanged", queueRefill)
+
+	-- column headers: click to sort, again to flip
+	local dropHead = CreateFrame("Frame", nil, dropsBox)
+	dropHead:SetPoint("TOPLEFT", dropsBox, "TOPLEFT", 10, -6)
+	dropHead:SetPoint("RIGHT", dropsScroll, "RIGHT", -6, 0)
+	dropHead:SetHeight(18)
+	dropHead.cells = {}
+	for _, col in ipairs(DROP_COLUMNS) do
+		local b = CreateFrame("Button", nil, dropHead)
+		b:SetHeight(18)
+		b.label = UI.CreateLabel(b, col.text, "GameFontNormalSmall")
+		b.label:SetAllPoints()
+		b.label:SetJustifyH(col.right and "RIGHT" or "LEFT")
+		b.label:SetWordWrap(false)
+		b.arrow = b:CreateTexture(nil, "OVERLAY")
+		b.arrow:SetSize(12, 12)
+		b:SetScript("OnClick", function()
+			if L.db.dropSort == col.key then
+				L.db.dropSortDesc = not L.db.dropSortDesc
+			else
+				L.db.dropSort, L.db.dropSortDesc = col.key, col.desc or false
+			end
+			fillDrops()
+		end)
+		b:SetScript("OnEnter", function(self)
+			self.label:SetTextColor(1, 1, 1)
+		end)
+		b:SetScript("OnLeave", function(self)
+			self.label:SetTextColor(1, 0.82, 0)
+		end)
+		dropHead.cells[col.key] = b
+	end
+	local headRule = dropsBox:CreateTexture(nil, "ARTWORK")
+	headRule:SetHeight(1)
+	headRule:SetColorTexture(1, 1, 1, 0.12)
+	headRule:SetPoint("TOPLEFT", dropHead, "BOTTOMLEFT", -6, -2)
+	headRule:SetPoint("RIGHT", dropHead, "RIGHT")
+	tab.dropHead = dropHead
 
 	-- the sidebar scrolls with the wheel when the window is short
 	local sideScroll = CreateFrame("ScrollFrame", nil, lootStats)
@@ -1765,7 +2200,7 @@ local function build(outer)
 	tab.factsHead:SetPoint("TOPLEFT", rule, "BOTTOMLEFT", 0, -8)
 	tab.statFacts = {}
 	local prev = tab.factsHead
-	for i = 1, 13 do
+	for i = 1, 16 do
 		local row = CreateFrame("Frame", nil, side)
 		local line = UI.CreateLabel(row, "", "GameFontHighlight")
 		line:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, i == 1 and -6 or -8)
@@ -1810,7 +2245,9 @@ local function build(outer)
 		fillDrops()
 	end, 150, 22)
 	qDrop:SetPoint("TOPRIGHT", -152, -2)
-	tab.dropsParts = { dropsBox, qDrop }
+	local viewDrop = viewMenu(right)
+	viewDrop:SetPoint("RIGHT", qDrop, "LEFT", -4, 0)
+	tab.dropsParts = { dropsBox, qDrop, viewDrop }
 
 	-- for the tours (Tour.lua): every step shows the sample run, which has something in every part;
 	-- steps about the graph show Timeline, steps about drops show Drops

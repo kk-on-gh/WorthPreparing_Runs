@@ -3,6 +3,25 @@ local _, L = ...
 -- mirrors CHANGELOG.md, newest first. the game can't read that file
 L.CHANGELOG = {
 	{
+		version = "0.1-beta2", date = "2026-12-06", shipped = true,
+		sections = {
+			{ heading = "Added", items = {
+				"Luckiest, in the Drops view's \"This run\": the best average roll.",
+				"Lowest roll and Highest roll that lost, after Highest roll.",
+				"The Drops list has columns: item, winner, roll, value (with Auctionator, auction prices count) and time. Click a column to sort by it, and hover a roll for everyone's rolls on that drop. The new View menu turns off grouping by boss (adding a Boss column) and picks which columns show. On a narrow window the least useful columns step aside so the item stays readable.",
+			}},
+			{ heading = "Changed", items = {
+				"The run list shows each run's character and level on a line of its own, like the header.",
+				"Unluckiest goes by the lowest average roll, not the most rolls lost, which mostly counted who rolled on the most.",
+				"Perfect win and Perfect loss are now Critical success and Critical failure. Hover them.",
+			}},
+			{ heading = "Fixed", items = {
+				"You could show twice in the Drops view, once by your first name and once by your full name, which split your rolls and kept \"Your luck\" from showing. Runs already saved are fixed when you open them.",
+				"Biggest haul's gold, silver and copper stay together on one line instead of leaving a coin on the next.",
+			}},
+		},
+	},
+	{
 		version = "0.1-beta", date = "2026-12-05", shipped = true,
 		intro = {
 			"The first beta. Thanks for testing! Tell me what breaks, what's confusing, and what you'd like to see.",

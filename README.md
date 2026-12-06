@@ -48,7 +48,7 @@ GPL-3.0. See [LICENSE](LICENSE).
 
 * Every uncommon or better drop, boss by boss, then everything else: who got it, their need or greed, the roll, and when. Hover an item for its tooltip.
 * A rarity filter, and a tally of everyone's drops, needs, greeds and passes.
-* **The run's best moments:** best drop, closest call, perfect rolls (a 100, or a 1), biggest haul, most generous, neediest, greediest, unluckiest, and your luck against everyone else's. Hover any of them for everyone's numbers.
+* **The run's best moments:** best drop, closest call, critical successes and failures (a 100, or a 1), biggest haul, most generous, neediest, greediest, luckiest, unluckiest, and your luck against everyone else's. Hover any of them for everyone's numbers.
 * With **Worth Preparing: Loot**, what you wanted and got, and what you wanted that went to someone else.
 * With **Auctionator**, loot can be valued at auction prices instead of vendor prices.
 

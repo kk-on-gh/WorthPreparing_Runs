@@ -22,6 +22,77 @@ local function list(t)
 	return type(t) == "table" and t or {}
 end
 
+-- your choice line ("You have selected Greed") and roll line (by full name) for one item: one entry
+local function mergeMine(run, me)
+	local rolls, keep = list(run.rolls), {}
+	for _, r in ipairs(rolls) do
+		local into
+		if r.who == me then
+			for i = #keep, 1, -1 do
+				local o = keep[i]
+				if r.t - o.t > 120 then
+					break
+				end
+				if o.who == me and o.id == r.id and not (o.n and r.n) and not o.merged then
+					into = o
+					break
+				end
+			end
+		end
+		if into then
+			into.kind, into.n, into.won, into.merged = into.kind or r.kind, into.n or r.n, into.won or r.won, true
+		else
+			keep[#keep + 1] = r
+		end
+	end
+	for _, r in ipairs(keep) do
+		r.merged = nil
+	end
+	if #keep < #rolls then
+		run.rolls = keep
+	end
+end
+
+-- runs recorded before names were fixed can list you twice, by first and full name: fold the full one in, once
+local function foldMe(run, me)
+	if (run.names or 0) >= 2 or run.sample or type(me) ~= "string" or me == L.UNKNOWN_CHARACTER then
+		return
+	end
+	local drops = {}
+	for _, d in ipairs(list(run.drops)) do
+		drops[#drops + 1] = d
+	end
+	for _, k in ipairs(list(run.kills)) do
+		for _, d in ipairs(list(type(k) == "table" and k.loot)) do
+			drops[#drops + 1] = d
+		end
+	end
+	local full
+	local function check(name)
+		if type(name) == "string" and name ~= me and name:match("^(%S+)%s") == me then
+			full = (full == nil or full == name) and name or false
+		end
+	end
+	for _, d in ipairs(drops) do
+		check(d.w)
+	end
+	for _, r in ipairs(list(run.rolls)) do
+		check(r.who)
+	end
+	if full then
+		for _, d in ipairs(drops) do
+			d.w = d.w == full and me or d.w
+		end
+		for _, r in ipairs(list(run.rolls)) do
+			r.who = r.who == full and me or r.who
+		end
+	end
+	if full ~= false then
+		mergeMine(run, me)
+		run.names = 2
+	end
+end
+
 function L.BuildRun(run)
 	local start = tonumber(run.startedAt) or tonumber(run.created) or 0
 	local live = not run.closed
@@ -39,7 +110,7 @@ function L.BuildRun(run)
 		points = { { t = 0, xp = 0, kills = 0, money = 0 } },
 		marks = {},
 		drops = list(run.drops),
-		rolls = list(run.rolls),
+		rolls = nil,
 		bosses = 0,
 		rares = 0,
 		trash = 0,
@@ -47,6 +118,8 @@ function L.BuildRun(run)
 		me = run.me or (L.Owner[run] and L.CharacterName(L.Owner[run])),
 		levelFrom = tonumber(run.level),
 	}
+	foldMe(run, view.me)
+	view.rolls = list(run.rolls)
 
 	-- kills, XP gains and gold, merged in time order
 	local xpLog = list(run.xpLog)
@@ -420,7 +493,7 @@ function L.SampleRun()
 			kills[#kills + 1] = { t = t, m = trash[rand(#trash) + 1], x = 90 + rand(60) }
 		end
 	end
-	-- a perfect win on Cruel Barb and a 1 from Grubnik, so those facts show
+	-- a critical success on Cruel Barb and a 1 from Grubnik, so those facts show
 	for _, k in ipairs(kills) do
 		for _, e in ipairs(k.loot or {}) do
 			if e.id == 5191 and e.w then

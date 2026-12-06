@@ -38,15 +38,16 @@ local NUMBERS = {
 local DROPS = {
 	tab = "runs", target = "runs.drops", side = "right",
 	title = "Who got what",
-	text = "Every uncommon or better drop, boss by boss: who got it, their need or greed, the roll, and when. "
+	text = "Every uncommon or better drop, boss by boss: who got it, their need or greed, the roll, what it's worth "
+		.. "and when. Click a column to sort by it. View turns off the grouping and picks the columns.\n\n"
 		.. "Hover an item for its tooltip.",
 }
 
 local MOMENTS = {
 	tab = "runs", target = "runs.sidebar", side = "left",
 	title = "The run's best moments",
-	text = "Everyone's drops, needs, greeds and passes, then the fun bits: closest call, perfect rolls, biggest haul, "
-		.. "who's unluckiest and more. Hover any of them for everyone's numbers.\n\n"
+	text = "Everyone's drops, needs, greeds and passes, then the fun bits: closest call, critical rolls, biggest haul, "
+		.. "who's luckiest and unluckiest, and more. Hover any of them for everyone's numbers.\n\n"
 		.. "With Worth Preparing: Loot, what you wanted and got is here too.",
 }
 
