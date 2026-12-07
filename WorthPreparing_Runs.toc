@@ -2,7 +2,7 @@
 ## Title: Worth Preparing: Runs
 ## Notes: Adds a Runs tab to Worth Preparing: a timeline of each dungeon run, with XP, gold, kills and your group's damage and healing, plus live run stats in the Mini Panel. Uses ForeverDungeonJournal's boss lists.
 ## Author: Malice
-## Version: 0.1-beta2
+## Version: 0.1-beta3
 ## Group: WorthPreparing
 ## Dependencies: WorthPreparing, ForeverDungeonJournal
 ## OptionalDeps: Auctionator

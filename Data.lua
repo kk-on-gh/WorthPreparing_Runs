@@ -10,7 +10,10 @@ local function sortedMeter(meter)
 	for key, rows in pairs(meter or {}) do
 		local list = {}
 		for name, row in pairs(rows) do
-			list[#list + 1] = { name = name, class = row.class, amount = row.amount, me = row.me }
+			-- no class: an NPC the meter credited, e.g. a mind controller
+			if row.class and row.class ~= "" then
+				list[#list + 1] = { name = name, class = row.class, amount = row.amount, me = row.me }
+			end
 		end
 		table.sort(list, function(a, b) return a.amount > b.amount end)
 		out[key] = list

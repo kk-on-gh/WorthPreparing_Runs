@@ -598,9 +598,9 @@ local function meterOverall()
 				if not src then
 					break
 				end
-				local name, amount = plain(src.name), plain(src.totalAmount)
-				if name and type(amount) == "number" then
-					rows[name] = { class = src.classFilename, amount = amount, me = src.isLocalPlayer or nil }
+				local name, amount, class = plain(src.name), plain(src.totalAmount), plain(src.classFilename)
+				if name and type(amount) == "number" and type(class) == "string" and class ~= "" then
+					rows[name] = { class = class, amount = amount, me = src.isLocalPlayer or nil }
 				end
 			end
 			out[mt.key] = rows

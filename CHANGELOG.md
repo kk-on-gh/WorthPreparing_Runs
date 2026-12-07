@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1-beta3] - 2026-12-06
+
+### Changed
+- Your luck shows a decimal when you and everyone else would round to the same number, so it's clear who rolled better.
+
+### Fixed
+- The Group view could list a boss among your group, cut to his first word ("Death" for Death Speaker Jargba), when the game's damage meter counted him, for instance after a mind control. Runs already saved are fixed too.
+
 ## [0.1-beta2] - 2026-12-06
 
 ### Added

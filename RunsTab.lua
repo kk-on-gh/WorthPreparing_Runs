@@ -1111,8 +1111,13 @@ local function lootFacts(won, rolls, me)
 		tips[#facts] = { tip = ranked("Average roll", avg, showAvg, me, true) }
 	end
 	if mineN >= 3 and restN > 0 then
-		facts[#facts + 1] = string.format("Your luck: you averaged %d, everyone else %d",
-			math.floor(mine / mineN + 0.5), math.floor(rest / restN + 0.5))
+		local a, b = mine / mineN, rest / restN
+		local ra, rb = math.floor(a + 0.5), math.floor(b + 0.5)
+		-- a tie after rounding hides who's ahead
+		if ra == rb then
+			ra, rb = string.format("%.1f", a), string.format("%.1f", b)
+		end
+		facts[#facts + 1] = "Your luck: you averaged " .. ra .. ", everyone else " .. rb
 		tips[#facts] = { tip = ranked("Average roll", avg, showAvg, me) }
 	end
 	return facts, tips
