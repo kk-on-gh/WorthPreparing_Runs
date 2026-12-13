@@ -14,6 +14,20 @@ function J.Available()
 	return fdj() ~= nil
 end
 
+-- the Scarlet Monastery wing DJ is sure you're in (map, room or the entrance used); nil when it's guessing
+function J.ScarletWing()
+	local t = fdj()
+	if not (t and type(t.InScarletMonastery) == "function" and type(t.ResolveScarletWing) == "function") then
+		return nil
+	end
+	local ok, inside = pcall(t.InScarletMonastery)
+	if not ok or not inside then
+		return nil
+	end
+	local ok2, wing, _, sure = pcall(t.ResolveScarletWing)
+	return ok2 and sure and type(wing) == "string" and wing or nil
+end
+
 -- the game's encounter ID: dungeon, boss name
 function J.Encounter(id)
 	local t = fdj()

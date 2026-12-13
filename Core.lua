@@ -50,6 +50,10 @@ function L.Now()
 	return (GetServerTime and GetServerTime()) or time()
 end
 
+function L.Count(n, one, many)
+	return n .. " " .. (n == 1 and one or many or one .. "s")
+end
+
 function L.Plain(v)
 	if type(issecretvalue) == "function" and issecretvalue(v) then
 		return nil

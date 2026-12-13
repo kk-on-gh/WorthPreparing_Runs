@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1-beta4] - 2026-12-12
+
+### Fixed
+- Scarlet Monastery counted as one dungeon: the Mini Panel said "1 of 8 bosses" in the Library, best times mixed all four wings, and a second wing straight after the first carried on the same run. Each wing is its own dungeon now, and runs already saved are sorted into theirs by the bosses killed.
+- The Summary said "1 rares" and the Mini Panel "1 of 1 bosses".
+- With EllesmereUI, the timeline's line kept the old accent color after you changed it, until you picked another run.
+
 ## [0.1-beta3] - 2026-12-06
 
 ### Changed

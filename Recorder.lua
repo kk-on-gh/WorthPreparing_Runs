@@ -157,6 +157,31 @@ local function newRun(instance, dungeons)
 	return r
 end
 
+local function inList(list, name)
+	for _, v in ipairs(list or {}) do
+		if v == name then
+			return true
+		end
+	end
+	return false
+end
+
+-- an instance with several wings (Scarlet Monastery) is one wing per visit: the one DJ or a boss kill places it in
+local function settleWing(r, wing)
+	if r and wing and #(r.wings or {}) > 1 and inList(r.wings, wing) then
+		r.wings, r.dungeon = { wing }, wing
+	end
+end
+
+local function wingOfKills(r)
+	for _, k in ipairs(r.kills or {}) do
+		local boss = k.b and J.FindBoss(r.wings, k.b)
+		if boss and boss.dungeon then
+			return boss.dungeon
+		end
+	end
+end
+
 -- Chat patterns from the game's own format strings
 local function pattern(format)
 	if type(format) ~= "string" then
@@ -308,6 +333,7 @@ local function addKill(name, boss, xp)
 		takeXP(k, now)
 	end
 	k.b, k.r = boss and boss.name or nil, boss and boss.rare and 1 or nil
+	settleWing(run, boss and boss.dungeon)
 	finish(k)
 end
 
@@ -678,6 +704,7 @@ local INSIDE_EVENTS = {
 	"CHAT_MSG_COMBAT_XP_GAIN", "PARTY_KILL", "ENCOUNTER_START", "ENCOUNTER_END", "CHAT_MSG_LOOT", "PLAYER_XP_UPDATE",
 	"PLAYER_MONEY", "MERCHANT_SHOW", "MERCHANT_CLOSED", "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_DEAD",
 	"PLAYER_LEVEL_UP", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_LEAVING_WORLD",
+	"ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
 }
 
 local events = CreateFrame("Frame")
@@ -696,25 +723,66 @@ local function setInside(on)
 	end
 end
 
+-- the wing WP or DJ is sure you're in; nil when neither is
+local function sureWing()
+	local api = L.API()
+	local wing = api and api.CurrentWing and api.CurrentWing()
+	return type(wing) == "string" and wing or J.ScarletWing()
+end
+
+-- sure you're in `wing`: a run already set to another wing was the last visit there, so this visit is a new run
+local function placeWing(wing)
+	if not run or not wing then
+		return
+	end
+	if #(run.wings or {}) == 1 and run.wings[1] ~= wing then
+		local api = L.API()
+		local list = api and api.CurrentDungeons and api.CurrentDungeons() or {}
+		if not inList(list, wing) then
+			return
+		end
+		local old = run
+		local last = old.kills[#old.kills]
+		old.left = math.max(old.leftAt or 0, last and last.t or 0)
+		closeRun(old)
+		run = newRun(old.instance, list)
+		rebaseMeter(run, meterOverall())
+	end
+	settleWing(run, wing)
+end
+
+local settledOld = false
+
 local function checkZone()
+	if not settledOld then
+		settledOld = true
+		for _, mine in pairs(L.db.runs) do
+			for _, r in ipairs(type(mine) == "table" and type(mine.list) == "table" and mine.list or {}) do
+				settleWing(r, wingOfKills(r))
+			end
+		end
+	end
 	local api = L.API()
 	local list = api and api.CurrentDungeons and api.CurrentDungeons() or {}
 	local cur = L.CurrentRun()
 	if #list > 0 then
 		local instance = GetInstanceInfo()
 		if cur and cur.instance == instance and (not cur.left or Now() - cur.left <= RESUME) then
-			cur.left = nil
+			cur.leftAt, cur.left = cur.left, nil
 			run = cur
 		else
 			closeRun(cur)
 			run = newRun(instance, list)
 		end
-		run.wings = list
+		if #(run.wings or {}) ~= 1 or not inList(list, run.wings[1]) then
+			run.wings = list
+		end
 		bankMeter(run)
 		rebaseMeter(run, meterOverall())
 		readXP()
 		lastMoney, atMerchant = GetMoney(), false
 		setInside(true)
+		placeWing(#list > 1 and sureWing() or nil)
 	else
 		if cur and inside then
 			cur.left, cur.lastSeen = Now(), Now()
@@ -791,6 +859,8 @@ events:SetScript("OnEvent", function(_, event, ...)
 		snapshotMeter()
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		C_Timer.After(1, snapshotMeter)
+	elseif event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" then
+		placeWing(sureWing())
 	end
 end)
 
@@ -831,6 +901,13 @@ function R.Start()
 	local api = L.API()
 	if api and api.startOver and api.RegisterStartOver then
 		api.RegisterStartOver("runs", L.StartOver)
+	end
+	if api and api.RegisterWingChanged then
+		api.RegisterWingChanged("runs", function(wing)
+			if inside then
+				placeWing(wing)
+			end
+		end)
 	end
 	local mine = store()
 	mine.name, mine.class = UnitName("player"), select(2, UnitClass("player"))

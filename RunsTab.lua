@@ -386,7 +386,8 @@ local function fillStats()
 		bestText(),
 		L.FormatNumber(view.xp) .. "  (" .. L.FormatNumber(perHour) .. " an hour)",
 		L.FormatMoney(view.money),
-		string.format("%d  (%d bosses, %d rares, %d others)", view.kills, view.bosses, view.rares, view.trash),
+		string.format("%d  (%s, %s, %s)", view.kills, L.Count(view.bosses, "boss", "bosses"),
+			L.Count(view.rares, "rare"), L.Count(view.trash, "other")),
 		tostring(view.deaths),
 	}
 	for i, row in ipairs(tab.summaryRows) do
@@ -1848,6 +1849,14 @@ local function build(outer)
 	content:SetPoint("TOPLEFT", 12, -4)
 	content:SetPoint("BOTTOMRIGHT", -12, 0)
 	tab.lines, tab.grid, tab.labels, tab.markers, tab.rows = {}, {}, {}, {}, {}
+	if Skin.OnChanged then
+		Skin.OnChanged(function()
+			local r, g, b = Skin.AccentColor()
+			for _, line in ipairs(tab.lines) do
+				line:SetColorTexture(r, g, b, 1)
+			end
+		end)
+	end
 
 	local list = CreateFrame("Frame", nil, content, "BackdropTemplate")
 	UI.ApplyPanelBackdrop(list, 0.4)

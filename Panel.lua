@@ -88,7 +88,7 @@ local function describe(view, run)
 			down, total = L.BossProgress(run)
 		end
 		if total then
-			info.bosses = down .. " of " .. total .. " bosses"
+			info.bosses = down .. " of " .. L.Count(total, "boss", "bosses")
 			info.bossesShort = down .. "/" .. total
 		end
 	end
